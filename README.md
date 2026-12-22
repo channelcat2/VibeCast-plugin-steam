@@ -17,6 +17,7 @@ There is no password, no key and no sign-in. Everything comes from the files tha
 | `steamapps/appmanifest_*.acf`, `logs/content_log.txt` | What is installed, and how far a download is |
 | `userdata/<account>/config` | Time played, achievements |
 | `appcache/librarycache` | Pictures |
+| `logs` | What Steam does while it starts a game, what it waits for, and when the saved games are in the cloud |
 
 Pictures and descriptions that aren't on the PC come from Steam's shop, which is asked by the number of the game and nothing else.
 
@@ -24,8 +25,9 @@ Games of a family, and those somebody shares with you, aren't in the list yet.
 
 ## How it starts and installs
 
-- **Play** hands `steam://rungameid` to Steam. VibeCast steps aside once the game's window is there, and comes back to the front when the game has ended. It reads no controller in between.
+- **Play** hands `steam://rungameid` to Steam. Until the game's window is there, VibeCast lies above all others and says what Steam's logs say about the start. Then it lies right behind the game, reads no controller, and is in front again when the game has ended. When Steam isn't running, it is started with `-silent` first.
 - **Install** asks Steam to do it without its window. When nothing has happened after a few seconds, it shows Steam's own window for it, and VibeCast comes back afterwards. **Uninstall** works the same way, and asks first.
+- **Update now** and **Repair it** hand `steam://validate` to Steam.
 
 ## Working on it
 
@@ -38,6 +40,7 @@ python tools\mock.py C:\temp\steam   # a Steam folder with invented games
 ```
 
 - `VIBECAST_STEAM=<folder>` uses that folder in place of Steam. What would be asked of Steam goes into its `asked.txt`. `mock.py <folder> --run 1001` lets a game run, `--run 0` ends it, `--load 1012 0.4` lets one download.
+- `tools/play.py` plays Steam and a game for such a folder, with windows, logs, an update and a question, and writes down which window lay above which.
 - `VIBECAST_STEAM_MUTE=1` shows the real library, but asks nothing of Steam.
 - The picture of the tile is drawn by `tools/tile.js`.
 
