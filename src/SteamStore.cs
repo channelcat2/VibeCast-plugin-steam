@@ -52,7 +52,8 @@ internal sealed class SteamStore : IGameStore, IDisposable
     private readonly Dictionary<uint, long> _asked = []; // Installs that Steam was asked for, and when. On the interface thread.
     private readonly Downloads? _downloads;
     private int _watchers;
-    private bool _looking, _again, _whole = true;
+    private bool _looking, _again, _whole = true, _woken;
+    private long _upSince = -1;
     // Only the one look at a time touches these.
     private Dictionary<uint, Known> _known = [];
     private HashSet<uint> _seen = []; // Also what is no game.
@@ -61,6 +62,8 @@ internal sealed class SteamStore : IGameStore, IDisposable
     private Dictionary<uint, (int, int)> _progress = [];
     private readonly Dictionary<string, (DateTime When, Kv State)> _manifests = [];
     private Dictionary<uint, (Kv State, SteamDrive Drive)> _here = [];
+    private uint _runs;
+    private volatile bool _listens; // Steam was asked to look after a game that seemed complete.
 
     public Shelf.Shelf? Shelf { get; set; }
     public string Name => "Steam";
@@ -68,6 +71,7 @@ internal sealed class SteamStore : IGameStore, IDisposable
     public bool Looked { get; private set; }
     public (string Title, string Detail)? Problem { get; private set; }
     public GameAction? Remedy { get; private set; }
+    public string? Notice { get; private set; }
     public event Action? Changed;
 
     public SteamStore(IPluginHost host, SteamClient steam, SteamSettings settings)
@@ -75,7 +79,11 @@ internal sealed class SteamStore : IGameStore, IDisposable
         (_host, _steam, _settings) = (host, steam, settings);
         if (steam.Folder is { } f) _downloads = new Downloads(f);
         else (Looked, Problem) = (true, ("Steam isn't on this PC", "Install Steam and sign in there once. Your games are here then."));
-        _tick.Tick += (_, _) => { if (_host.Window.WindowState != WindowState.Minimized) _ = Look(); };
+        _tick.Tick += (_, _) =>
+        {
+            // While a game has the screen, its PC is left in peace.
+            if (_host.Window.WindowState != WindowState.Minimized && Shelf?.Away != true) _ = Look();
+        };
     }
 
     public void Watch(bool on)
@@ -84,8 +92,16 @@ internal sealed class SteamStore : IGameStore, IDisposable
         if (_watchers <= 0) { _tick.Stop(); return; }
         if (!on || _steam.Folder is null) return;
         _whole = true;
+        // With Steam ready in the background, games start at once and downloads go on. It is not started when it would ask for a password.
+        if (!_tick.IsEnabled && !_woken) { _woken = true; _ = Task.Run(Wake); }
         _tick.Start();
         _ = Look();
+    }
+
+    private void Wake()
+    {
+        try { if (!_steam.Up && _steam.Remembers) _steam.StartQuietly(); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { _host.Log($"Steam can't be started: {e.Message}"); }
     }
 
     public void Dispose() => _tick.Stop();
@@ -107,20 +123,29 @@ internal sealed class SteamStore : IGameStore, IDisposable
                 var (whole, sessions, asked) = (_whole, new Dictionary<uint, SteamSettings.Session>(_settings.Sessions), _asked.Keys.ToHashSet());
                 _whole = false;
                 var before = Games;
-                var (games, problem) = await Task.Run(() => Read(whole, sessions, asked, before));
+                var ((games, problem), notice) = await Task.Run(() => (Read(whole, sessions, asked, before), Say()));
                 foreach (var id in _asked.Keys.ToList()) if (_here.ContainsKey(id) || Environment.TickCount64 - _asked[id] > 180_000) { _asked.Remove(id); _again = true; }
                 var first = !Looked;
                 (Looked, Problem) = (true, games.Count == 0 ? problem : null);
                 if (problem is { } p && first) _host.Log($"{p.Title}: {p.Detail}");
-                Remedy = Problem is null ? null : new("Open Steam", MenuIcons.Home, () => Shelf!.Visit("Steam", new ShelfGame("0", "Steam"), () => _steam.Open("steam://open/main"), () => false, () => { _whole = true; _ = Look(); }));
-                if (!first && games.Count == before.Count && games.Zip(before).All(p => ReferenceEquals(p.First, p.Second))) continue;
-                Games = games;
+                Remedy = Problem is null ? null : new("Open Steam", MenuIcons.Home, () => Shelf!.Visit("Steam", new ShelfGame("0", "Steam"), () => _steam.Open("steam://open/main"), () => false, () => { _whole = true; _ = Look(); }, SteamClient.Programs));
+                if (!first && games.Count == before.Count && games.Zip(before).All(p => ReferenceEquals(p.First, p.Second)) && notice == Notice) continue;
+                (Games, Notice) = (games, notice);
                 Changed?.Invoke();
             }
             while (_again);
         }
         catch (Exception e) { _host.Log($"the library can't be read: {e}"); (Looked, Problem) = (true, ("Your games can't be read", e.Message)); Changed?.Invoke(); }
         finally { _looking = false; }
+    }
+
+    /// <summary>How it is with Steam, unless all is well. On another thread.</summary>
+    private string? Say()
+    {
+        if (!_steam.Up) { _upSince = -1; return "Steam is not running. It starts with the first game."; }
+        if (_steam.SignedIn) return null;
+        if (_upSince < 0) _upSince = Environment.TickCount64;
+        return _steam.Remembers && Environment.TickCount64 - _upSince < SteamLaunch.SignInMs ? "Steam is starting" : "Nobody is signed in to Steam";
     }
 
     private static string Stamp(params IEnumerable<string> files) => string.Join('|', files.Select(f => File.Exists(f) ? File.GetLastWriteTimeUtc(f).Ticks.ToString() : "-"));
@@ -148,7 +173,8 @@ internal sealed class SteamStore : IGameStore, IDisposable
             Try(Path.Combine(user, "localconfig.vdf"), ref _playedFrom, f => _played = Played(Kv.Parse(SteamFiles.Text(f))));
             Try(Path.Combine(user, "librarycache", "achievement_progress.json"), ref _progressFrom, f => _progress = SteamFiles.Progress(SteamFiles.Text(f)));
         }
-        if (_here.Values.Any(h => Loading(h.State))) _downloads!.Read();
+        if (_listens || _here.Values.Any(h => Loading(h.State))) _downloads!.Read();
+        _runs = _steam.Running;
         var old = before.ToDictionary(g => g.Id);
         var games = new List<ShelfGame>(_known.Count);
         foreach (var (id, k) in _known)
@@ -163,7 +189,7 @@ internal sealed class SteamStore : IGameStore, IDisposable
         return (games, problem);
     }
 
-    private static bool Same(ShelfGame a, ShelfGame b) => a.State == b.State && a.Share == b.Share && a.Detail == b.Detail && a.Minutes == b.Minutes && a.Played == b.Played && a.Size == b.Size && a.Achievements == b.Achievements
+    private static bool Same(ShelfGame a, ShelfGame b) => a.State == b.State && a.Share == b.Share && a.Detail == b.Detail && a.Minutes == b.Minutes && a.Played == b.Played && a.Size == b.Size && a.Achievements == b.Achievements && a.Running == b.Running
         && Pieces.LooksSame(a, b);
 
     private void Try(string file, ref string from, Action<string> read)
@@ -206,7 +232,7 @@ internal sealed class SteamStore : IGameStore, IDisposable
         if (session is not null && minutes <= session.Before) (minutes, when) = (session.Before + session.Minutes, session.Ended);
         var g = k.Game with { Minutes = minutes, Played = when, Achievements = _progress.GetValueOrDefault(id), Size = k.Needs };
         if (state is null) return asked ? g with { State = GameState.Queued, Detail = "asking Steam" } : g;
-        g = g with { Size = state.Number("SizeOnDisk") is > 0 and var size ? size : k.Needs };
+        g = g with { Size = state.Number("SizeOnDisk") is > 0 and var size ? size : k.Needs, Running = _runs == id };
         var flags = state.Number("StateFlags");
         if (!Loading(state)) return g with { State = GameState.Ready };
         // The manifest doesn't say whether it is its turn. The log does.
@@ -220,7 +246,7 @@ internal sealed class SteamStore : IGameStore, IDisposable
         var words = new List<string>();
         if (share is { } part && total > 0) words.Add($"{Pieces.Bytes(part * total)} of {Pieces.Bytes(total)}");
         if (speed >= 0.1) words.Add($"{speed:0.#} MB/s");
-        if (whole) return g with { State = GameState.Update, Share = share, Detail = moving && share is not null ? $"loading, {Math.Floor(share.Value * 100):0} %" : null };
+        if (whole) return g with { State = GameState.Update, Share = moving ? share ?? 0 : null, Detail = moving && words.Count > 0 ? string.Join(", ", words) : paused ? "paused" : null };
         return g with { State = paused ? GameState.Paused : moving ? GameState.Installing : GameState.Queued, Share = share, Detail = words.Count > 0 ? string.Join(", ", words) : null };
     }
 
@@ -308,17 +334,25 @@ internal sealed class SteamStore : IGameStore, IDisposable
     public IReadOnlyList<GameAction> Actions(ShelfGame g)
     {
         var id = IdOf(g);
-        if (g.Coming) return [new("Show the download in Steam", MenuIcons.Update, () => Visit(g, "steam://open/downloads"))];
+        GameAction downloads = new("Show the download in Steam", MenuIcons.About, () => Visit(g, "steam://open/downloads"));
+        if (g.State == GameState.Paused) return [new("Go on with the download", MenuIcons.Update, () => _ = Fetch(g)), downloads];
+        if (g.Coming) return [downloads];
         if (!g.Here) return [new("Install", MenuIcons.Update, () => ChooseDrive(g)), new("Show in Steam", MenuIcons.About, () => Visit(g, $"steam://nav/games/details/{id}"))];
+        if (g.Running) return [new("Back to the game", MenuIcons.Play, () => Play(g))];
+        if (g.State == GameState.Update)
+            return [new(g.Share is null ? "Update and play" : "Play when it is updated", MenuIcons.Play, () => Play(g)), g.Share is null ? new("Update now", MenuIcons.Update, () => _ = Fetch(g)) : downloads,
+                new("Show in Steam", MenuIcons.About, () => Visit(g, $"steam://nav/games/details/{id}")), new("Uninstall", MenuIcons.Trash, () => AskUninstall(g))];
         return [new("Play", MenuIcons.Play, () => Play(g)), new("Show in Steam", MenuIcons.About, () => Visit(g, $"steam://nav/games/details/{id}")), new("Uninstall", MenuIcons.Trash, () => AskUninstall(g))];
     }
 
-    private void Visit(ShelfGame g, string place) => Shelf!.Visit("Steam", g, () => _steam.Open(place), () => false, () => _ = Look());
+    private void Visit(ShelfGame g, string place) => Shelf!.Visit("Steam", g, () => _steam.Open(place), () => false, () => _ = Look(), SteamClient.Programs);
 
     private void Play(ShelfGame g)
     {
         var id = IdOf(g);
-        Shelf!.Play(g, () => _steam.Play(id), () => _steam.Runs(id), played =>
+        var folder = _here.TryGetValue(id, out var h) && h.State.Text("installdir") is { Length: > 0 } dir ? Path.Combine(h.Drive.Apps, "common", dir) : null;
+        var launch = new SteamLaunch(_steam, id, folder, () => Loading(id), new("Repair it", MenuIcons.Reload, () => _ = Fetch(g)));
+        Shelf!.Play(g, new(launch.Start, launch.Look, launch.Mine) { Client = "Steam", Programs = SteamClient.Programs, Tells = true, Ended = played =>
         {
             // Steam counts it as well, but writes that down only later.
             var before = _settings.Sessions.GetValueOrDefault(id) is { } s && _played.GetValueOrDefault(id).Minutes <= s.Before ? s : null;
@@ -326,7 +360,29 @@ internal sealed class SteamStore : IGameStore, IDisposable
             _settings.Save();
             _whole = true;
             _ = Look();
-        });
+        } });
+    }
+
+    /// <summary>How far the update is that a game waits for before it starts. On another thread.</summary>
+    private (double?, string?) Loading(uint id)
+    {
+        _host.Later(() => { if (!_tick.IsEnabled) _ = Look(); }); // Nobody else may be looking.
+        return Games.FirstOrDefault(g => g.Id == id.ToString()) is { } g ? (g.Share, g.Detail) : default;
+    }
+
+    /// <summary>Loads an update, goes on with a download, or repairs a game: Steam looks what is missing and fetches it.</summary>
+    private async Task Fetch(ShelfGame g)
+    {
+        var id = IdOf(g);
+        bool Moves() => _here.TryGetValue(id, out var h) && (_downloads?.State(id)?.Contains("Update Running") == true || h.State.Number("StateFlags") == Installed_ && g.State != GameState.Ready);
+        try { _steam.Check(id); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { _host.Log($"Steam can't be asked: {e.Message}"); return; }
+        _listens = true;
+        var moves = await Quietly(Moves) is null;
+        _listens = false;
+        _ = Look();
+        if (moves) return;
+        Visit(g, "steam://open/downloads");
     }
 
     private void ChooseDrive(ShelfGame g)
@@ -348,22 +404,30 @@ internal sealed class SteamStore : IGameStore, IDisposable
         bool Begun() => _here.ContainsKey(id);
         if (await Quietly(Begun) is not { } inFront) { _ = Look(); return; }
         // It did not do it by itself, so it is asked in its own window.
-        Shelf!.Visit("Steam", g, () => { if (inFront) _steam.Open($"steam://install/{id}"); }, () => { Look2(); return Begun(); }, () => { if (!Begun()) _asked.Remove(id); _ = Look(); });
+        Shelf!.Visit("Steam", g, () => { if (inFront) _steam.Open($"steam://install/{id}"); }, () => { Look2(); return Begun(); }, () => { if (!Begun()) _asked.Remove(id); _ = Look(); }, SteamClient.Programs);
     }
 
     /// <summary>While Steam's window is in front nobody asks for the files, so this does.</summary>
     private void Look2() => _host.Later(() => _ = Look());
 
-    /// <summary>Waits until Steam has done what it was told to. Then null. Otherwise whether VibeCast is still in front, or a window of Steam came.</summary>
+    /// <summary>Waits until Steam has done what it was told to, with VibeCast above whatever Steam opens. Then null. Otherwise whether nothing of another program is in front.</summary>
     private async Task<bool?> Quietly(Func<bool> done)
     {
+        var stand = new Stand(_host);
+        try { return await Quietly(done, stand); }
+        finally { stand.Uncover(); }
+    }
+
+    private async Task<bool?> Quietly(Func<bool> done, Stand stand)
+    {
         var other = 0;
+        stand.Cover();
         for (var i = 0; i < 28; i++)
         {
             await Task.Delay(500);
             if (i % 2 == 1) _ = Look();
             if (done()) return null;
-            if (!Stand.Quiet && Stand.Front().Other) { if (++other >= 3) return false; }
+            if (!Stand.Quiet && Stand.Front(_ => false, SteamClient.Programs).Whose == InFront.Other) { if (++other >= 3) return false; }
             else other = 0;
         }
         return true;
@@ -379,7 +443,7 @@ internal sealed class SteamStore : IGameStore, IDisposable
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { _host.Log($"Steam can't be started: {e.Message}"); }
         bool Gone() => !_here.ContainsKey(id);
         if (await Quietly(Gone) is not { } inFront) { _ = Look(); return; }
-        Shelf!.Visit("Steam", g, () => { if (inFront) _steam.Open($"steam://uninstall/{id}"); }, () => { Look2(); return Gone(); }, () => _ = Look());
+        Shelf!.Visit("Steam", g, () => { if (inFront) _steam.Open($"steam://uninstall/{id}"); }, () => { Look2(); return Gone(); }, () => _ = Look(), SteamClient.Programs);
     }
 
     // ---- More about one game ----

@@ -54,6 +54,37 @@ internal sealed class SteamClient
         }
     }
 
+    /// <summary>The program runs.</summary>
+    public bool Up
+    {
+        get
+        {
+            if (_pretend) return State != "off";
+            var all = Process.GetProcessesByName("steam");
+            foreach (var p in all) p.Dispose();
+            return all.Length > 0;
+        }
+    }
+
+    /// <summary>Somebody is signed in. Only means something while it runs.</summary>
+    public bool SignedIn => _pretend ? State == "" : Read("ActiveUser", @"\ActiveProcess") is int and not 0;
+
+    /// <summary>It can sign in by itself, without asking for a password.</summary>
+    public bool Remembers
+    {
+        get
+        {
+            try { return (Kv.Parse(SteamFiles.Text(System.IO.Path.Combine(Folder!, "config", "loginusers.vdf")))["users"]?.All ?? []).Any(u => u.Value.Number("RememberPassword") == 1); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        }
+    }
+
+    /// <summary>For tests: "off", "login" for nobody signed in, or nothing when all is well.</summary>
+    private string State { get { var f = System.IO.Path.Combine(Folder!, "client.txt"); return File.Exists(f) ? File.ReadAllText(f).Trim() : ""; } }
+
+    /// <summary>The names of its processes.</summary>
+    public static readonly string[] Programs = ["steam", "steamwebhelper"];
+
     public List<SteamDrive> Drives()
     {
         try
@@ -72,7 +103,23 @@ internal sealed class SteamClient
         return Read("RunningAppID") is int now && now == (int)app || Read("Running", $@"\Apps\{app}") is 1;
     }
 
+    /// <summary>The number of the game that runs now, or 0.</summary>
+    public uint Running
+    {
+        get
+        {
+            if (!_pretend) return Up && Read("RunningAppID") is int now ? (uint)now : 0;
+            var f = System.IO.Path.Combine(Folder!, "running.txt");
+            return File.Exists(f) && uint.TryParse(File.ReadAllText(f).Trim(), out var id) ? id : 0;
+        }
+    }
+
     // ---- What it is asked to do ----
+
+    /// <summary>Starts Steam without its window. It signs in by itself when it may.</summary>
+    public void StartQuietly() => Order("-silent");
+    /// <summary>Has Steam check the files of a game and load what is missing or old.</summary>
+    public void Check(uint app) => Open($"steam://validate/{app}");
 
     public void Play(uint app) => Open($"steam://rungameid/{app}");
 
@@ -106,33 +153,16 @@ internal sealed class SteamClient
 /// </summary>
 internal sealed partial class Downloads(string folder)
 {
-    private readonly string _log = Path.Combine(folder, "logs", "content_log.txt");
+    private readonly LogTail _log = new(Path.Combine(folder, "logs", "content_log.txt"), 2 << 20);
     private readonly Dictionary<uint, (long All, long Sparse)> _laid = [];
-    private readonly Dictionary<uint, string> _states = [];
-    private long _at = -1;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<uint, string> _states = []; // Also asked by the pages.
     private (double Rate, DateTime When) _speed;
 
     [GeneratedRegex(@"^\[(?<when>[\d\-: ]{19})\] (?:Current download rate: (?<rate>[\d.]+) Mbps|AppID (?<of>\d+) state changed : (?<state>[^(\r]*)|AppID (?<app>\d+) preallocated \d+ files \((?<all>\d+) MB(?:, (?<sparse>\d+) MB as sparse files)?\))")]
     private static partial Regex Said();
 
     /// <summary>Reads what was added to the log.</summary>
-    public void Read()
-    {
-        try
-        {
-            using var f = new FileStream(_log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (_at < 0) _at = Math.Max(0, f.Length - (2 << 20));
-            if (_at > f.Length) _at = 0; // It began a new one.
-            if (_at == f.Length) return;
-            f.Position = _at;
-            var b = new byte[Math.Min(f.Length - _at, 4 << 20)];
-            f.ReadExactly(b);
-            var end = Array.LastIndexOf(b, (byte)'\n') + 1;
-            _at += end;
-            foreach (var line in System.Text.Encoding.UTF8.GetString(b, 0, end).Split('\n')) Hear(line);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-    }
+    public void Read() { foreach (var line in _log.Read()) Hear(line); }
 
     internal void Hear(string line)
     {

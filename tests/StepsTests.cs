@@ -5,48 +5,97 @@ namespace VibeCast.Steam.Tests;
 
 public class StepsTests
 {
-    /// <summary>Half a second at a time, as in the program. Says when it stepped aside.</summary>
-    private static long? Go(RunSteps s, ref long now, int ms, bool alive, bool other, bool aside = false)
+    private const nint A = 100, B = 200;
+
+    /// <summary>A quarter of a second at a time, as in the program. Gives every step that was more than nothing.</summary>
+    private static List<Step> Go(RunSteps s, ref long now, int ms, Sight sees)
     {
-        long? stepped = null;
-        for (var end = now + ms; now < end;) { now += 500; if (s.Next(now, alive, other, aside)) stepped ??= now; }
-        return stepped;
+        var steps = new List<Step>();
+        for (var end = now + ms; now < end;) { now += 250; if (s.Next(now, sees) is var step and not Step.None) steps.Add(step); }
+        return steps;
     }
 
     [Fact]
-    public void Steps_aside_when_the_game_is_in_front_and_ends_with_it()
+    public void Covers_until_the_window_is_there_and_ends_with_the_game()
     {
         long now = 0;
-        var s = new RunSteps(0);
-        Assert.Null(Go(s, ref now, 5000, false, false));
-        Assert.Null(Go(s, ref now, 4000, true, false)); // It runs, and has no window yet.
+        var s = new RunSteps(0, tells: true);
+        Assert.Equal([Step.Cover], Go(s, ref now, 5000, new(false, 0, InFront.Client))); // Steam's own window comes to the front, under the cover.
+        Assert.Empty(Go(s, ref now, 4000, new(true, 0, InFront.Us))); // It runs, and has no window yet.
         Assert.Equal(RunPhase.Playing, s.Phase);
-        Assert.NotNull(Go(s, ref now, 3000, true, true));
-        Assert.Null(Go(s, ref now, 60_000, true, true, true));
-        Go(s, ref now, 1000, false, false, true);
+        Assert.False(s.Shown);
+        Assert.Equal(Step.HandOver, Go(s, ref now, 1000, new(true, A, InFront.Us))[0]);
+        Assert.Empty(Go(s, ref now, 60_000, new(true, A, InFront.Game)));
+        Assert.Empty(Go(s, ref now, 1000, new(false, 0, InFront.Us)));
         Assert.Equal(RunPhase.Playing, s.Phase); // It may start again, as launchers do.
-        Go(s, ref now, 1000, true, true, true);
-        Go(s, ref now, 4000, false, false, true);
+        Assert.Contains(Step.HandOver, Go(s, ref now, 1000, new(true, B, InFront.Us)));
+        Go(s, ref now, 1000, new(true, B, InFront.Game));
+        Go(s, ref now, 4000, new(false, 0, InFront.Us));
         Assert.Equal(RunPhase.Ended, s.Phase);
         Assert.InRange(s.LastAlive - s.PlayingSince, 60_000, 75_000);
     }
 
     [Fact]
-    public void A_flash_of_another_window_is_no_reason()
+    public void A_window_that_flashes_by_is_no_reason()
     {
         long now = 0;
-        var s = new RunSteps(0);
-        for (var i = 0; i < 20; i++) { Assert.False(s.Next(now += 500, true, true, false)); Assert.False(s.Next(now += 500, true, false, false)); }
+        var s = new RunSteps(0, tells: true);
+        s.Next(now += 250, new(true, 0, InFront.Us));
+        for (var i = 0; i < 20; i++) { Assert.Equal(Step.None, s.Next(now += 100, new(true, A + i, InFront.Us))); Assert.Equal(Step.None, s.Next(now += 100, new(true, 0, InFront.Us))); }
+        Assert.False(s.Shown);
     }
 
     [Fact]
-    public void Gives_up_when_nothing_happens_but_not_while_something_asks()
+    public void Shows_a_question_and_covers_again_after_it()
     {
         long now = 0;
-        var s = new RunSteps(0);
-        Go(s, ref now, 300_000, false, true, true);
+        var s = new RunSteps(0, tells: true);
+        Assert.Equal([Step.Cover], Go(s, ref now, 1000, new(false, 0, InFront.Us)));
+        Assert.Empty(Go(s, ref now, 1000, new(false, 0, InFront.Client, Asks: true))); // Most of them Steam answers itself.
+        Assert.Empty(Go(s, ref now, 1000, new(false, 0, InFront.Client)));
+        Assert.Equal([Step.ShowClient], Go(s, ref now, 300_000, new(false, 0, InFront.Client, Asks: true)));
         Assert.Equal(RunPhase.Starting, s.Phase);
-        Go(s, ref now, RunSteps.WaitMs + 1000, false, false);
+        Assert.Equal([Step.Cover], Go(s, ref now, 1000, new(false, 0, InFront.Client)));
+        // One that doesn't say when it asks is shown after a while.
+        now = 0;
+        s = new RunSteps(0);
+        Assert.Equal([Step.Cover, Step.ShowClient], Go(s, ref now, 20_000, new(false, 0, InFront.Client)));
+    }
+
+    [Fact]
+    public void Makes_way_for_other_programs_but_not_while_something_is_set_up()
+    {
+        long now = 0;
+        var s = new RunSteps(0, tells: true);
+        Assert.Equal([Step.Cover], Go(s, ref now, 20_000, new(false, 0, InFront.Other, Loading: true)));
+        Assert.Equal([Step.ShowOther], Go(s, ref now, 20_000, new(false, 0, InFront.Other)));
+    }
+
+    [Fact]
+    public void Home_brings_VibeCast_back_until_somebody_returns()
+    {
+        long now = 0;
+        var s = new RunSteps(0, tells: true);
+        Go(s, ref now, 1000, new(true, A, InFront.Us));
+        Go(s, ref now, 5000, new(true, A, InFront.Game));
+        Assert.Empty(Go(s, ref now, 60_000, new(true, A, InFront.Us)));
+        Assert.True(s.Called);
+        s.Return();
+        Assert.Contains(Step.HandOver, Go(s, ref now, 500, new(true, A, InFront.Us)));
+        Go(s, ref now, 500, new(true, A, InFront.Game));
+        Assert.False(s.Called);
+        // Somebody works in another window beside the game. That is left alone.
+        Assert.Empty(Go(s, ref now, 60_000, new(true, A, InFront.Other)));
+    }
+
+    [Fact]
+    public void Gives_up_when_nothing_happens_but_not_while_something_loads()
+    {
+        long now = 0;
+        var s = new RunSteps(0, tells: true);
+        Go(s, ref now, 3_600_000, new(false, 0, InFront.Us, Loading: true));
+        Assert.Equal(RunPhase.Starting, s.Phase);
+        Go(s, ref now, RunSteps.WaitMs + 1000, new(false, 0, InFront.Us));
         Assert.Equal(RunPhase.Failed, s.Phase);
     }
 
@@ -54,24 +103,25 @@ public class StepsTests
     public void A_visit_ends_when_the_window_is_left_or_the_thing_is_done()
     {
         long now = 0;
+        Sight here = new(true, 0, InFront.Us), there = new(true, 0, InFront.Client);
         var s = new RunSteps(0, true);
-        Assert.Null(Go(s, ref now, 5000, true, false));
-        Assert.NotNull(Go(s, ref now, 3000, true, true));
-        Go(s, ref now, 1000, true, false, true); // From one of its windows to the next.
-        Go(s, ref now, 1000, true, true, true);
+        Assert.Empty(Go(s, ref now, 5000, here));
+        Assert.Equal([Step.ShowOther], Go(s, ref now, 3000, there));
+        Go(s, ref now, 1000, here); // From one of its windows to the next.
+        Go(s, ref now, 1000, there);
         Assert.Equal(RunPhase.Playing, s.Phase);
-        Go(s, ref now, 2500, true, false, true);
+        Go(s, ref now, 2500, here);
         Assert.Equal(RunPhase.Ended, s.Phase);
 
         now = 0;
         s = new RunSteps(0, true);
-        Go(s, ref now, 3000, true, true);
-        Go(s, ref now, 500, false, true, true);
+        Go(s, ref now, 3000, there);
+        Go(s, ref now, 500, there with { Alive = false });
         Assert.Equal(RunPhase.Ended, s.Phase);
 
         now = 0;
         s = new RunSteps(0, true);
-        Go(s, ref now, RunSteps.OpenMs + 1000, true, false);
+        Go(s, ref now, RunSteps.OpenMs + 1000, here);
         Assert.Equal(RunPhase.Failed, s.Phase);
     }
 
