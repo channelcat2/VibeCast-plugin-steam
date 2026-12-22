@@ -375,10 +375,11 @@ internal sealed class SteamStore : IGameStore, IDisposable
     {
         var id = IdOf(g);
         bool Moves() => _here.TryGetValue(id, out var h) && (_downloads?.State(id)?.Contains("Update Running") == true || h.State.Number("StateFlags") == Installed_ && g.State != GameState.Ready);
+        var stand = Covered();
         try { _steam.Check(id); }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { _host.Log($"Steam can't be asked: {e.Message}"); return; }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { stand.Uncover(); _host.Log($"Steam can't be asked: {e.Message}"); return; }
         _listens = true;
-        var moves = await Quietly(Moves) is null;
+        var moves = await Quietly(Moves, stand) is null;
         _listens = false;
         _ = Look();
         if (moves) return;
@@ -398,11 +399,12 @@ internal sealed class SteamStore : IGameStore, IDisposable
     {
         var id = IdOf(g);
         _asked[id] = Environment.TickCount64;
+        var stand = Covered();
         try { _steam.Install(id, drive); }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { _asked.Remove(id); _host.Open(new MessageScreen("Steam can't be started", e.Message, ("OK", _host.CloseScreen))); return; }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { stand.Uncover(); _asked.Remove(id); _host.Open(new MessageScreen("Steam can't be started", e.Message, ("OK", _host.CloseScreen))); return; }
         _ = Look();
         bool Begun() => _here.ContainsKey(id);
-        if (await Quietly(Begun) is not { } inFront) { _ = Look(); return; }
+        if (await Quietly(Begun, stand) is not { } inFront) { _ = Look(); return; }
         // It did not do it by itself, so it is asked in its own window.
         Shelf!.Visit("Steam", g, () => { if (inFront) _steam.Open($"steam://install/{id}"); }, () => { Look2(); return Begun(); }, () => { if (!Begun()) _asked.Remove(id); _ = Look(); }, SteamClient.Programs);
     }
@@ -410,23 +412,30 @@ internal sealed class SteamStore : IGameStore, IDisposable
     /// <summary>While Steam's window is in front nobody asks for the files, so this does.</summary>
     private void Look2() => _host.Later(() => _ = Look());
 
-    /// <summary>Waits until Steam has done what it was told to, with VibeCast above whatever Steam opens. Then null. Otherwise whether nothing of another program is in front.</summary>
-    private async Task<bool?> Quietly(Func<bool> done)
+    /// <summary>VibeCast above all others, before Steam is asked for something. See <see cref="Stand.Cover"/>.</summary>
+    private Stand Covered()
     {
         var stand = new Stand(_host);
-        try { return await Quietly(done, stand); }
+        stand.Cover();
+        return stand;
+    }
+
+    /// <summary>Waits until Steam has done what it was told to, with VibeCast above whatever Steam opens. Then null. Otherwise whether nothing of another program is in front.</summary>
+    private async Task<bool?> Quietly(Func<bool> done, Stand stand)
+    {
+        try { return await Wait(done, stand); }
         finally { stand.Uncover(); }
     }
 
-    private async Task<bool?> Quietly(Func<bool> done, Stand stand)
+    private async Task<bool?> Wait(Func<bool> done, Stand stand)
     {
         var other = 0;
-        stand.Cover();
         for (var i = 0; i < 28; i++)
         {
             await Task.Delay(500);
             if (i % 2 == 1) _ = Look();
             if (done()) return null;
+            stand.Keep();
             if (!Stand.Quiet && Stand.Front(_ => false, SteamClient.Programs).Whose == InFront.Other) { if (++other >= 3) return false; }
             else other = 0;
         }
@@ -439,10 +448,11 @@ internal sealed class SteamStore : IGameStore, IDisposable
     private async Task Uninstall(ShelfGame g)
     {
         var id = IdOf(g);
+        var stand = Covered();
         try { _steam.Uninstall(id); }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { _host.Log($"Steam can't be started: {e.Message}"); }
         bool Gone() => !_here.ContainsKey(id);
-        if (await Quietly(Gone) is not { } inFront) { _ = Look(); return; }
+        if (await Quietly(Gone, stand) is not { } inFront) { _ = Look(); return; }
         Shelf!.Visit("Steam", g, () => { if (inFront) _steam.Open($"steam://uninstall/{id}"); }, () => { Look2(); return Gone(); }, () => _ = Look(), SteamClient.Programs);
     }
 
