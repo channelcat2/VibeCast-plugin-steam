@@ -2,7 +2,7 @@
   "id": "steam",
   "name": "Steam",
   "description": "Your Steam games from the couch: browse the ones you own by cover, play them, install others, and see downloads, time played and achievements.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "api": 4,
   "assembly": "VibeCast.Steam.dll",
   "requires": {},
