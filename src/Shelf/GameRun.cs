@@ -170,7 +170,7 @@ internal sealed class RunSteps(long begun, bool visit = false, bool tells = fals
 internal sealed class Stand(IPluginHost host)
 {
     /// <summary>A test run, which never takes the keyboard from whoever uses the PC. On a Windows desktop of its own it may.</summary>
-    public static readonly bool Quiet = Environment.GetEnvironmentVariable("VIBECAST_WINDOW") is { Length: > 0 } && !Unseen;
+    public static readonly bool Quiet = Environment.GetEnvironmentVariable("VIBECAST_WINDOW") is { Length: > 0 } && !IsUnseen();
     private readonly DispatcherTimer _again = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private int _tries;
     private bool _ready, _covers;

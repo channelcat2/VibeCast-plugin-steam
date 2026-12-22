@@ -118,7 +118,7 @@ def make(root, art):
     pack = kv({"55": {"packageid": 55, "status": 0, "appids": {str(n): i for n, (i, _) in enumerate(blobs)}}}, None) + b"\x08"
     (root / "appcache/packageinfo.vdf").write_bytes(struct.pack("<II", 0x06565528, 1) + struct.pack("<I", 55) + b"\0" * 32 + pack + b"\xff" * 4)
     (root / "steamapps/libraryfolders.vdf").write_text(text({"libraryfolders": {"0": {"path": str(root).replace("\\", "\\\\")}}}), "utf-8")
-    (root / "config/loginusers.vdf").write_text(text({"users": {str(76561197960265728 + 7): {"timestamp": now}}}), "utf-8")
+    (root / "config/loginusers.vdf").write_text(text({"users": {str(76561197960265728 + 7): {"timestamp": now, "RememberPassword": 1}}}), "utf-8")
     (root / "userdata/7/config/localconfig.vdf").write_text(text({"UserLocalConfigStore": {"Software": {"Valve": {"Steam": {"apps": apps}}}}}), "utf-8")
     (root / "userdata/7/config/librarycache/achievement_progress.json").write_text(json.dumps({"nVersion": 4, "mapCache": [[i, {"appid": i, "unlocked": min(31, GAMES[i - 1001][4] // 20), "total": 40}] for i, _ in blobs]}))
     (root / "logs/content_log.txt").write_text("")
