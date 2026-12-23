@@ -104,17 +104,17 @@ internal sealed partial class LaunchLog(uint app)
     /// <summary>What Steam does now, in words for the screen.</summary>
     public string? Words => Task switch
     {
-        "UpdatingAppInfo" or "CheckShaderDepotManifest" or "ConnectingToSteam" => "Steam looks whether it is up to date",
-        "DownloadingDepots" => "Loading its update",
-        "DownloadingWorkshop" => "Loading what belongs to it from the Workshop",
-        "SynchronizingCloud" => "Fetching your saved games",
-        "SynchronizingStats" or "SynchronizingControllerConfig" => "Fetching your achievements and controls",
-        "RunningInstallScript" => "Setting it up on this PC",
-        "ProcessingShaderCache" => "Preparing its graphics, so that it runs smoothly",
-        "VerifyingFiles" => "Checking its files",
-        "WaitingPrevProcess" => "Waiting until its last run has ended",
+        "UpdatingAppInfo" or "CheckShaderDepotManifest" or "ConnectingToSteam" => "Checking for updates",
+        "DownloadingDepots" => "Downloading update",
+        "DownloadingWorkshop" => "Downloading Workshop content",
+        "SynchronizingCloud" => "Syncing saved games",
+        "SynchronizingStats" or "SynchronizingControllerConfig" => "Syncing achievements and controls",
+        "RunningInstallScript" => "Installing required components",
+        "ProcessingShaderCache" => "Processing shaders",
+        "VerifyingFiles" => "Verifying files",
+        "WaitingPrevProcess" => "Waiting for the previous session to end",
         null or "Failed" => null,
-        _ => "Here it comes",
+        _ => "Starting",
     };
 
     /// <summary>These may take minutes.</summary>
@@ -124,19 +124,19 @@ internal sealed partial class LaunchLog(uint app)
     public string? Question => Asks switch
     {
         null => null,
-        "ShowEula" => "The game has an agreement that you have to read and accept once.",
-        "ShowLaunchOption" => "The game can be started in more than one way. Choose one.",
+        "ShowEula" => "You need to accept the game's license agreement.",
+        "ShowLaunchOption" => "This game has several launch options. Choose one.",
         "SynchronizingCloud" => "The saved games on this PC and in the Steam Cloud don't match, or the cloud can't be reached. Choose which ones to use.",
         "SynchronizingControllerConfig" => "The controller settings on this PC and in the Steam Cloud don't match.",
-        "KickingOtherSession" => "Your account is playing on another PC. Going on here ends that.",
-        "ShowCDKey" => "The game has a key that you may need to type in.",
-        "RunningInstallScript" => "Something that belongs to the game could not be set up.",
-        _ => "Steam wants to know something before the game starts.",
+        "KickingOtherSession" => "Your account is in use on another PC. Continuing here ends that session.",
+        "ShowCDKey" => "You may need to enter a product key.",
+        "RunningInstallScript" => "A required component couldn't be installed.",
+        _ => "Steam needs your input before the game starts.",
     };
 
     public string? Refusal => Failed is null ? null
-        : MissingFile ? "Its program file is missing. Steam can check the files of the game and load what is missing."
-        : $"Steam gave up with error {Failed.Split('_')[^1]}. Its own window says more.";
+        : MissingFile ? "The game's executable is missing. Steam can verify and repair the game files."
+        : $"Steam reported error {Failed.Split('_')[^1]}. See the Steam window for details.";
     public bool MissingFile => Failed is not null && Why.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !File.Exists(Why);
 }
 
@@ -179,7 +179,7 @@ internal sealed class SteamLaunch(SteamClient steam, uint app, string? folder, F
         if (!_asked) return Wait();
         var alive = steam.Runs(app);
         _was |= alive;
-        if (_was && !alive) return new(false) { Saving = _log.Saving, Words = _log.Saving ? "Steam sends your saved games to the cloud." : null };
+        if (_was && !alive) return new(false) { Saving = _log.Saving, Words = _log.Saving ? "Uploading saved games to the Steam Cloud." : null };
         var (share, words) = _log.Task is "DownloadingDepots" ? loading() : default;
         return new(alive)
         {
@@ -202,15 +202,15 @@ internal sealed class SteamLaunch(SteamClient steam, uint app, string? folder, F
         }
         _ready = -1;
         if (_updating is not null) { _begun = now; return new(false) { Words = _updating, Loading = true }; }
-        if (steam.Up && (!steam.Remembers || now - _begun > SignInMs)) return new(false) { Asks = "Nobody is signed in to Steam on this PC, or it can't reach the internet. Sign in there once, and the game starts by itself.", Words = "Steam is starting" };
+        if (steam.Up && (!steam.Remembers || now - _begun > SignInMs)) return new(false) { Asks = "You aren't signed in to Steam on this PC, or there is no internet connection. Sign in to Steam and the game starts automatically.", Words = "Steam is starting" };
         return new(false) { Words = "Steam is starting", Loading = true };
     }
 
     internal static string? Updating(string line)
     {
-        if (line.Contains("Extracting package") || line.Contains("Installing update")) return "Steam sets up a new version of itself";
+        if (line.Contains("Extracting package") || line.Contains("Installing update")) return "Installing a Steam update";
         if (!line.Contains("Downloading update (")) return null;
         var n = Regex.Matches(line[line.IndexOf("Downloading update (", StringComparison.Ordinal)..], @"\d[\d,.]*").Select(m => double.Parse(Regex.Replace(m.Value, @"\D", ""), CultureInfo.InvariantCulture)).ToList();
-        return "Steam loads a new version of itself" + (n.Count >= 2 && n[1] > 0 ? $", {Math.Floor(Math.Min(1, n[0] / n[1]) * 100):0} %" : "");
+        return "Downloading a Steam update" + (n.Count >= 2 && n[1] > 0 ? $", {Math.Floor(Math.Min(1, n[0] / n[1]) * 100):0} %" : "");
     }
 }

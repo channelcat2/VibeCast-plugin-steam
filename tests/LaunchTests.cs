@@ -14,7 +14,7 @@ public class LaunchTests
         Assert.False(l.Heard);
         l.Console(Says("changed task to DownloadingDepots with \"\""));
         Assert.True(l.Loading);
-        Assert.Equal("Loading its update", l.Words);
+        Assert.Equal("Downloading update", l.Words);
         l.Console(Says("changed task to ShowEula with \"\""));
         l.Console(Says("waiting for user response to ShowEula \"\""));
         Assert.Contains("agreement", l.Question);
@@ -63,8 +63,8 @@ public class LaunchTests
     }
 
     [Theory]
-    [InlineData("[2026-12-21 21:54:14] Downloading update (12,345 of 49,380 KB)...", "Steam loads a new version of itself, 25 %")]
-    [InlineData("[2026-12-21 21:54:14] Extracting package...", "Steam sets up a new version of itself")]
+    [InlineData("[2026-12-21 21:54:14] Downloading update (12,345 of 49,380 KB)...", "Downloading a Steam update, 25 %")]
+    [InlineData("[2026-12-21 21:54:14] Extracting package...", "Installing a Steam update")]
     [InlineData("[2026-12-21 21:54:14] Nothing to do", null)]
     public void Tells_that_Steam_updates_itself(string line, string? words) => Assert.Equal(words, SteamLaunch.Updating(line));
 

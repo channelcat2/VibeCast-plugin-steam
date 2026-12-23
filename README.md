@@ -27,7 +27,7 @@ Games of a family, and those somebody shares with you, aren't in the list yet.
 
 - **Play** hands `steam://rungameid` to Steam. Until the game's window is there, VibeCast lies above all others and says what Steam's logs say about the start. Then it lies right behind the game, reads no controller, and is in front again when the game has ended. When Steam isn't running, it is started with `-silent` first.
 - **Install** asks Steam to do it without its window. When nothing has happened after a few seconds, it shows Steam's own window for it, and VibeCast comes back afterwards. **Uninstall** works the same way, and asks first.
-- **Update now** and **Repair it** hand `steam://validate` to Steam.
+- **Update now** and **Repair** hand `steam://validate` to Steam.
 
 ## Working on it
 

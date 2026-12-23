@@ -17,8 +17,8 @@ public sealed class SteamPlugin : IPlugin
             () => new Shelf.ShelfScreen(shelf)));
         host.AddSettings(() =>
         [
-            new("Steam", MenuIcons.Folder, "Where Steam is", () => steam.Folder is null ? "Steam was not found. Install it and sign in there once." : $"Your games are read from {steam.Folder}. Steam itself starts and installs them, with the account that is signed in there.") { Value = () => steam.Folder is null ? "Not found" : "Found", Do = () => { } },
-            new("Steam", MenuIcons.About, "How it works", () => "The list of your games comes from what Steam keeps on this PC, so no password or key is needed. Descriptions and pictures that aren't on the PC yet come from Steam's shop. Steam is a trademark of Valve, who has nothing to do with this.") { Do = () => { } },
+            new("Steam", MenuIcons.Folder, "Steam folder", () => steam.Folder is null ? "Steam wasn't found. Install it and sign in." : $"Your games are loaded from {steam.Folder}. Steam starts and installs them with the signed-in account.") { Value = () => steam.Folder is null ? "Not found" : "Found", Do = () => { } },
+            new("Steam", MenuIcons.About, "About", () => "Your game list is read from Steam's files on this PC, so no password or key is needed. Missing descriptions and pictures are downloaded from the Steam store. Steam is a trademark of Valve. This plugin isn't affiliated with Valve.") { Do = () => { } },
         ]);
     }
 

@@ -78,7 +78,7 @@ internal sealed class SteamStore : IGameStore, IDisposable
     {
         (_host, _steam, _settings) = (host, steam, settings);
         if (steam.Folder is { } f) _downloads = new Downloads(f);
-        else (Looked, Problem) = (true, ("Steam isn't on this PC", "Install Steam and sign in there once. Your games are here then."));
+        else (Looked, Problem) = (true, ("Steam isn't on this PC", "Install Steam and sign in to see your games here."));
         _tick.Tick += (_, _) =>
         {
             // While a game has the screen, its PC is left in peace.
@@ -101,7 +101,7 @@ internal sealed class SteamStore : IGameStore, IDisposable
     private void Wake()
     {
         try { if (!_steam.Up && _steam.Remembers) _steam.StartQuietly(); }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { _host.Log($"Steam can't be started: {e.Message}"); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { _host.Log($"Couldn't start Steam: {e.Message}"); }
     }
 
     public void Dispose() => _tick.Stop();
@@ -142,10 +142,10 @@ internal sealed class SteamStore : IGameStore, IDisposable
     /// <summary>How it is with Steam, unless all is well. On another thread.</summary>
     private string? Say()
     {
-        if (!_steam.Up) { _upSince = -1; return "Steam is not running. It starts with the first game."; }
+        if (!_steam.Up) { _upSince = -1; return "Steam is not running. It starts automatically with your first game."; }
         if (_steam.SignedIn) return null;
         if (_upSince < 0) _upSince = Environment.TickCount64;
-        return _steam.Remembers && Environment.TickCount64 - _upSince < SteamLaunch.SignInMs ? "Steam is starting" : "Nobody is signed in to Steam";
+        return _steam.Remembers && Environment.TickCount64 - _upSince < SteamLaunch.SignInMs ? "Steam is starting" : "Not signed in to Steam";
     }
 
     private static string Stamp(params IEnumerable<string> files) => string.Join('|', files.Select(f => File.Exists(f) ? File.GetLastWriteTimeUtc(f).Ticks.ToString() : "-"));
@@ -165,7 +165,7 @@ internal sealed class SteamStore : IGameStore, IDisposable
                 try { _known = Learn(cache); _knownFrom = stamp; }
                 catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or IndexOutOfRangeException or AggregateException)
                 {
-                    problem = ("Your games can't be read", "Steam keeps the list of your games in a way that this version doesn't know, or has none yet. Open Steam and sign in once.");
+                    problem = ("Your games can't be read", "Steam's game list is missing or in an unsupported format. Open Steam and sign in.");
                     _host.Log($"the list of games can't be read: {e.GetBaseException()}");
                 }
             }
@@ -298,7 +298,7 @@ internal sealed class SteamStore : IGameStore, IDisposable
         if (released > 0) facts.Add(DateTimeOffset.FromUnixTimeSeconds(released).Year.ToString());
         if ((c["associations"]?.All ?? []).Select(a => a.Value).FirstOrDefault(a => a.Text("type") == "developer")?.Text("name") is { Length: > 0 and < 40 } maker) facts.Add(maker);
         if (c.Number("review_percentage") is > 0 and var liked) facts.Add($"{liked} % like it");
-        if (type != "game") facts.Add(type == "demo" ? "Demo" : "Test version");
+        if (type != "game") facts.Add(type == "demo" ? "Demo" : "Beta");
         var has = c["category"];
         var systems = c.Text("oslist") ?? "";
         return new(new(id.ToString(), title)
@@ -329,18 +329,18 @@ internal sealed class SteamStore : IGameStore, IDisposable
     // ---- What can be done ----
 
     public IEnumerable<(string Name, IEnumerable<ShelfGame> Games)> Rows(IReadOnlyList<ShelfGame> games) =>
-        [("Good with a controller, not played yet", games.Where(g => g.Pad == PadUse.Full && !g.Here && !g.Coming && g.Minutes == 0 && g.Played is null && g.Liked >= 80).OrderByDescending(g => g.Liked))];
+        [("Controller support, not played", games.Where(g => g.Pad == PadUse.Full && !g.Here && !g.Coming && g.Minutes == 0 && g.Played is null && g.Liked >= 80).OrderByDescending(g => g.Liked))];
 
     public IReadOnlyList<GameAction> Actions(ShelfGame g)
     {
         var id = IdOf(g);
         GameAction downloads = new("Show the download in Steam", MenuIcons.About, () => Visit(g, "steam://open/downloads"));
-        if (g.State == GameState.Paused) return [new("Go on with the download", MenuIcons.Update, () => _ = Fetch(g)), downloads];
+        if (g.State == GameState.Paused) return [new("Resume download", MenuIcons.Update, () => _ = Fetch(g)), downloads];
         if (g.Coming) return [downloads];
         if (!g.Here) return [new("Install", MenuIcons.Update, () => ChooseDrive(g)), new("Show in Steam", MenuIcons.About, () => Visit(g, $"steam://nav/games/details/{id}"))];
-        if (g.Running) return [new("Back to the game", MenuIcons.Play, () => Play(g))];
+        if (g.Running) return [new("Return to game", MenuIcons.Play, () => Play(g))];
         if (g.State == GameState.Update)
-            return [new(g.Share is null ? "Update and play" : "Play when it is updated", MenuIcons.Play, () => Play(g)), g.Share is null ? new("Update now", MenuIcons.Update, () => _ = Fetch(g)) : downloads,
+            return [new(g.Share is null ? "Update and play" : "Play after update", MenuIcons.Play, () => Play(g)), g.Share is null ? new("Update now", MenuIcons.Update, () => _ = Fetch(g)) : downloads,
                 new("Show in Steam", MenuIcons.About, () => Visit(g, $"steam://nav/games/details/{id}")), new("Uninstall", MenuIcons.Trash, () => AskUninstall(g))];
         return [new("Play", MenuIcons.Play, () => Play(g)), new("Show in Steam", MenuIcons.About, () => Visit(g, $"steam://nav/games/details/{id}")), new("Uninstall", MenuIcons.Trash, () => AskUninstall(g))];
     }
@@ -351,7 +351,7 @@ internal sealed class SteamStore : IGameStore, IDisposable
     {
         var id = IdOf(g);
         var folder = _here.TryGetValue(id, out var h) && h.State.Text("installdir") is { Length: > 0 } dir ? Path.Combine(h.Drive.Apps, "common", dir) : null;
-        var launch = new SteamLaunch(_steam, id, folder, () => Loading(id), new("Repair it", MenuIcons.Reload, () => _ = Fetch(g)));
+        var launch = new SteamLaunch(_steam, id, folder, () => Loading(id), new("Repair", MenuIcons.Reload, () => _ = Fetch(g)));
         Shelf!.Play(g, new(launch.Start, launch.Look, launch.Mine) { Client = "Steam", Programs = SteamClient.Programs, Tells = true, Ended = played =>
         {
             // Steam counts it as well, but writes that down only later.
@@ -391,8 +391,8 @@ internal sealed class SteamStore : IGameStore, IDisposable
         var drives = _steam.Drives();
         _host.ShowMenu(() => drives.Select(d => new MenuItem(drives.Count == 1 ? $"Install on {System.IO.Path.GetPathRoot(d.Path)}" : d.Path, () => _ = Install(g, d.Index))
             {
-                Icon = MenuIcons.Update, Value = () => $"{Pieces.Bytes(d.Free)} free", Help = g.Size > d.Free ? "There is not enough room for it here." : null,
-            }), $"Install {g.Title}", new MenuCard(g.Title, g.Size > 0 ? $"Needs about {Pieces.Bytes(g.Size)}" : "", Shelf!.Pictures.Load(g.Cover, 300)));
+                Icon = MenuIcons.Update, Value = () => $"{Pieces.Bytes(d.Free)} free", Help = g.Size > d.Free ? "Not enough free space." : null,
+            }), $"Install {g.Title}", new MenuCard(g.Title, g.Size > 0 ? $"Requires about {Pieces.Bytes(g.Size)}" : "", Shelf!.Pictures.Load(g.Cover, 300)));
     }
 
     private async Task Install(ShelfGame g, int drive)
@@ -401,7 +401,7 @@ internal sealed class SteamStore : IGameStore, IDisposable
         _asked[id] = Environment.TickCount64;
         var stand = Covered();
         try { _steam.Install(id, drive); }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { stand.Uncover(); _asked.Remove(id); _host.Open(new MessageScreen("Steam can't be started", e.Message, ("OK", _host.CloseScreen))); return; }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { stand.Uncover(); _asked.Remove(id); _host.Open(new MessageScreen("Couldn't start Steam", e.Message, ("OK", _host.CloseScreen))); return; }
         _ = Look();
         bool Begun() => _here.ContainsKey(id);
         if (await Quietly(Begun, stand) is not { } inFront) { _ = Look(); return; }
@@ -442,15 +442,15 @@ internal sealed class SteamStore : IGameStore, IDisposable
         return true;
     }
 
-    private void AskUninstall(ShelfGame g) => _host.Open(new MessageScreen($"Uninstall {g.Title}?", $"This frees {Pieces.Bytes(g.Size)}. You can install it again at any time. Saved games of a few games are only on this PC, and can be lost.",
-        ("Keep it", _host.CloseScreen), ("Uninstall", () => { _host.CloseScreen(); _ = Uninstall(g); })));
+    private void AskUninstall(ShelfGame g) => _host.Open(new MessageScreen($"Uninstall {g.Title}?", $"This frees {Pieces.Bytes(g.Size)}. You can install it again at any time. Some games only store saves on this PC, and these may be lost.",
+        ("Cancel", _host.CloseScreen), ("Uninstall", () => { _host.CloseScreen(); _ = Uninstall(g); })));
 
     private async Task Uninstall(ShelfGame g)
     {
         var id = IdOf(g);
         var stand = Covered();
         try { _steam.Uninstall(id); }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { _host.Log($"Steam can't be started: {e.Message}"); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { _host.Log($"Couldn't start Steam: {e.Message}"); }
         bool Gone() => !_here.ContainsKey(id);
         if (await Quietly(Gone, stand) is not { } inFront) { _ = Look(); return; }
         Shelf!.Visit("Steam", g, () => { if (inFront) _steam.Open($"steam://uninstall/{id}"); }, () => { Look2(); return Gone(); }, () => _ = Look(), SteamClient.Programs);
