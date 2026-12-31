@@ -28,7 +28,7 @@ Games of a family, and those somebody shares with you, aren't in the list yet.
 - **Play** hands `steam://rungameid` to Steam. Until the game's window is there, VibeCast lies above all others and says what Steam's logs say about the start. Then it lies right behind the game, reads no controller, and is in front again when the game has ended. When Steam isn't running, it is started with `-silent` first.
 - **Install** asks Steam to do it without its window. When nothing has happened after a few seconds, it shows Steam's own window for it, and VibeCast comes back afterwards. **Uninstall** works the same way, and asks first.
 - **Update now** and **Repair** hand `steam://validate` to Steam.
-- **Betas** lists the versions of a game from `appinfo` and opens its properties in Steam with `steam://gameproperties`, where the version is chosen. VibeCast comes back when the manifest names it. `helper` holds a program that would ask Steam for it directly. It is not in the package and is off, as it was not tried with the real Steam yet: see `src/BetaSwitch.cs`.
+- **Betas** lists the versions of a game from `appinfo` and opens its properties in Steam with `steam://gameproperties`, where the version is chosen. VibeCast comes back when the manifest names it. A program that would ask Steam for it directly is not part of this repository, and its use is off: see `src/BetaSwitch.cs`.
 
 ## Working on it
 

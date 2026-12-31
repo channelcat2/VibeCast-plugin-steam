@@ -22,7 +22,7 @@ internal interface IBetaSwitch
 
 /// <summary>
 /// Steam lets only a game itself choose its version, by ISteamApps.SetActiveBeta. So a small program of its own does it under the number of the game, and
-/// ends at once: see helper/Program.cs. Whether Steam goes along with that was never tried. Until it was, this is off, and neither the program nor
+/// ends at once. That program is not in this repository. Whether Steam goes along with that was never tried. Until it was, this is off, and neither the program nor
 /// Valve's library is in the package.
 /// </summary>
 internal sealed class HelperSwitch(string plugin, string data) : IBetaSwitch
