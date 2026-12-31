@@ -3,3 +3,5 @@ obj/
 build/
 .vs/
 *.user
+# Valve's library is never part of this repository.
+steam_api64.dll

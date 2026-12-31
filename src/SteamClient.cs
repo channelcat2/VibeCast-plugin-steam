@@ -23,6 +23,8 @@ internal sealed class SteamClient
     private readonly bool _pretend, _mute;
 
     public string? Folder { get; }
+    /// <summary>Another folder stands in for Steam's.</summary>
+    public bool Pretends => _pretend;
 
     public SteamClient(string? standIn = null)
     {
@@ -125,6 +127,8 @@ internal sealed class SteamClient
 
     /// <summary>Lets Steam install a game without a question. It may still ask, such as about terms.</summary>
     public void Install(uint app, int drive) => Order($"-silent +app_install {app} {drive}");
+    /// <summary>Steam's own window with the properties of a game. Betas is one of its pages.</summary>
+    public void Properties(uint app) => Open($"steam://gameproperties/{app}");
     public void Uninstall(uint app) => Order($"-silent +app_uninstall {app}");
 
     /// <summary>One of the places inside Steam, such as steam://open/downloads.</summary>
