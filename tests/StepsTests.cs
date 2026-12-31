@@ -72,6 +72,84 @@ public class StepsTests
     }
 
     [Fact]
+    public void A_game_that_was_played_is_over_at_once()
+    {
+        long now = 0;
+        var s = new RunSteps(0, tells: true);
+        Go(s, ref now, 1000, new(true, A, InFront.Us));
+        Go(s, ref now, 10_000, new(true, A, InFront.Game, Fills: true));
+        Assert.True(s.Settled);
+        // The client may say for a while longer that it runs.
+        Go(s, ref now, 500, new(true, 0, InFront.Us, Exited: true));
+        Assert.Equal(RunPhase.Ended, s.Phase);
+
+        // One that is still cleaning up, without a window.
+        now = 0;
+        s = new RunSteps(0, tells: true);
+        Go(s, ref now, 1000, new(true, A, InFront.Us));
+        Go(s, ref now, 10_000, new(true, A, InFront.Game, Fills: true));
+        Go(s, ref now, 500, new(true, 0, InFront.Us));
+        Assert.Equal(RunPhase.Playing, s.Phase); // It may only be changing its window.
+        Go(s, ref now, 1000, new(true, 0, InFront.Us));
+        Assert.Equal(RunPhase.Ended, s.Phase);
+    }
+
+    [Fact]
+    public void A_launcher_makes_way_for_its_game()
+    {
+        // A small window counts as a launcher however long it is there, and so does a large one that is gone again soon.
+        foreach (var (ms, fills) in new[] { (60_000, false), (3000, true) })
+        {
+            long now = 0;
+            var s = new RunSteps(0, tells: true);
+            Go(s, ref now, 1000, new(true, A, InFront.Us));
+            Go(s, ref now, ms, new(true, A, InFront.Game, Fills: fills));
+            Assert.False(s.Settled);
+            Assert.Empty(Go(s, ref now, 2000, new(false, 0, InFront.Us, Exited: true)));
+            Assert.True(s.Between);
+            Assert.Equal(RunPhase.Playing, s.Phase);
+            Assert.Contains(Step.HandOver, Go(s, ref now, 1000, new(true, B, InFront.Us)));
+        }
+    }
+
+    [Fact]
+    public void What_comes_back_after_the_end_gets_the_screen_for_a_while()
+    {
+        long now = 0;
+        var s = new RunSteps(0, tells: true);
+        Go(s, ref now, 1000, new(true, A, InFront.Us));
+        Go(s, ref now, 10_000, new(true, A, InFront.Game, Fills: true));
+        Go(s, ref now, 3000, new(false, 0, InFront.Us, Exited: true));
+        Assert.Equal(RunPhase.Ended, s.Phase);
+        Assert.True(s.Watches(now));
+        Assert.Contains(Step.HandOver, Go(s, ref now, 1000, new(true, B, InFront.Game)));
+        Assert.Equal(RunPhase.Playing, s.Phase);
+        Go(s, ref now, 10_000, new(true, B, InFront.Game, Fills: true));
+        Go(s, ref now, 1000, new(false, 0, InFront.Us, Exited: true));
+        Assert.Equal(RunPhase.Ended, s.Phase);
+        Go(s, ref now, RunSteps.WatchMs + 1000, new(false, 0, InFront.Us, Exited: true));
+        Assert.False(s.Watches(now));
+    }
+
+    [Fact]
+    public void A_game_somebody_left_before_it_was_there_stays_behind()
+    {
+        long now = 0;
+        var s = new RunSteps(0, tells: true);
+        Go(s, ref now, 1000, new(false, 0, InFront.Us));
+        s.Aside = true;
+        var steps = Go(s, ref now, 3000, new(true, A, InFront.Game)); // It takes the front by itself.
+        Assert.Contains(Step.Stay, steps);
+        Assert.DoesNotContain(Step.HandOver, steps);
+        Assert.True(s.Called);
+        Assert.Empty(Go(s, ref now, 30_000, new(true, A, InFront.Us)));
+        s.Return();
+        Assert.Contains(Step.HandOver, Go(s, ref now, 500, new(true, A, InFront.Us)));
+        Go(s, ref now, 500, new(true, A, InFront.Game));
+        Assert.False(s.Called);
+    }
+
+    [Fact]
     public void Home_brings_VibeCast_back_until_somebody_returns()
     {
         long now = 0;

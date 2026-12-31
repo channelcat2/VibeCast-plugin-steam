@@ -352,7 +352,7 @@ internal sealed class SteamStore : IGameStore, IDisposable
         var id = IdOf(g);
         var folder = _here.TryGetValue(id, out var h) && h.State.Text("installdir") is { Length: > 0 } dir ? Path.Combine(h.Drive.Apps, "common", dir) : null;
         var launch = new SteamLaunch(_steam, id, folder, () => Loading(id), new("Repair", MenuIcons.Reload, () => _ = Fetch(g)));
-        Shelf!.Play(g, new(launch.Start, launch.Look, launch.Mine) { Client = "Steam", Programs = SteamClient.Programs, Tells = true, Ended = played =>
+        Shelf!.Play(g, new(launch.Start, launch.Look, launch.Mine) { Client = "Steam", Programs = SteamClient.Programs, Tells = true, GiveUp = launch.GiveUp, Ended = played =>
         {
             // Steam counts it as well, but writes that down only later.
             var before = _settings.Sessions.GetValueOrDefault(id) is { } s && _played.GetValueOrDefault(id).Minutes <= s.Before ? s : null;

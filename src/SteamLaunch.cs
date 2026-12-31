@@ -148,6 +148,8 @@ internal sealed class SteamLaunch(SteamClient steam, uint app, string? folder, F
         _cloud = new(Path.Combine(steam.Folder!, "logs", "cloud_log.txt")), _updates = new(Path.Combine(steam.Folder!, "logs", "bootstrap_log.txt"));
     private readonly string? _folder = folder is null ? null : Path.TrimEndingDirectorySeparator(folder) + "\\";
     private long _begun, _ready = -1;
+    private const int Waiting = 0, Asked = 1, GivenUp = 2;
+    private int _state;
     private bool _asked, _was;
     private string? _updating;
 
@@ -157,16 +159,21 @@ internal sealed class SteamLaunch(SteamClient steam, uint app, string? folder, F
     {
         foreach (var l in new[] { _console, _processes, _cloud, _updates }) l.Skip();
         _begun = Environment.TickCount64;
-        if (steam.Runs(app)) { _asked = true; return; } // Somebody has started it already, so it is only shown.
+        if (_state == GivenUp) return;
+        if (steam.Runs(app)) { (_state, _asked) = (Asked, true); return; } // Somebody has started it already, so it is only shown.
         if (steam is { Up: true, SignedIn: true }) { Ask(); return; }
         if (!steam.Up) steam.StartQuietly();
     }
 
     private void Ask()
     {
+        if (Interlocked.CompareExchange(ref _state, Asked, Waiting) != Waiting) return;
         _asked = true;
         steam.Play(app);
     }
+
+    /// <summary>Somebody left while Steam itself was still starting. False when Steam was already asked for the game, which can't be taken back.</summary>
+    public bool GiveUp() => Interlocked.CompareExchange(ref _state, GivenUp, Waiting) == Waiting;
 
     /// <summary>A program of the game: one that Steam says is, or one from its folder.</summary>
     public bool Mine(int program) => _log.Has(program) || _folder is not null && Processes.FileOf(program)?.StartsWith(_folder, StringComparison.OrdinalIgnoreCase) == true;
@@ -198,12 +205,12 @@ internal sealed class SteamLaunch(SteamClient steam, uint app, string? folder, F
         {
             if (_ready < 0) _ready = now;
             if (now - _ready >= 1500) Ask(); // Right after signing in it is still busy with the library.
-            return new(false) { Words = "Steam is ready" };
+            return new(false) { Words = "Steam is ready", Waits = !_asked };
         }
         _ready = -1;
-        if (_updating is not null) { _begun = now; return new(false) { Words = _updating, Loading = true }; }
+        if (_updating is not null) { _begun = now; return new(false) { Words = _updating, Loading = true, Waits = true }; }
         if (steam.Up && (!steam.Remembers || now - _begun > SignInMs)) return new(false) { Asks = "You aren't signed in to Steam on this PC, or there is no internet connection. Sign in to Steam and the game starts automatically.", Words = "Steam is starting" };
-        return new(false) { Words = "Steam is starting", Loading = true };
+        return new(false) { Words = "Steam is starting", Loading = true, Waits = true };
     }
 
     internal static string? Updating(string line)
