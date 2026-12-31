@@ -175,6 +175,9 @@ internal sealed class SteamLaunch(SteamClient steam, uint app, string? folder, F
     /// <summary>Somebody left while Steam itself was still starting. False when Steam was already asked for the game, which can't be taken back.</summary>
     public bool GiveUp() => Interlocked.CompareExchange(ref _state, GivenUp, Waiting) == Waiting;
 
+    /// <summary>For the pages. Steam starts the game, so Cancel never ends a program.</summary>
+    public Launch How(Action<TimeSpan>? ended = null) => new(Start, Look, Mine) { Client = "Steam", Programs = SteamClient.Programs, Tells = true, GiveUp = GiveUp, Ended = ended };
+
     /// <summary>A program of the game: one that Steam says is, or one from its folder.</summary>
     public bool Mine(int program) => _log.Has(program) || _folder is not null && Processes.FileOf(program)?.StartsWith(_folder, StringComparison.OrdinalIgnoreCase) == true;
 
