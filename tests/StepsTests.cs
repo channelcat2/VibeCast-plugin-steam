@@ -95,6 +95,27 @@ public class StepsTests
     }
 
     [Fact]
+    public void Something_in_front_for_a_moment_does_not_make_a_game_a_launcher()
+    {
+        long now = 0;
+        var s = new RunSteps(0, tells: true);
+        Go(s, ref now, 1000, new(true, A, InFront.Us));
+        Go(s, ref now, 4000, new(true, A, InFront.Game, Fills: true));
+        Go(s, ref now, 500, new(true, A, InFront.Other, Fills: true));
+        Go(s, ref now, 1500, new(true, A, InFront.Game, Fills: true));
+        Assert.True(s.Settled);
+
+        // One that filled the screen for a moment and makes way does not settle while nothing is there.
+        now = 0;
+        s = new RunSteps(0, tells: true);
+        Go(s, ref now, 1000, new(true, A, InFront.Us));
+        Go(s, ref now, 4000, new(true, A, InFront.Game, Fills: true));
+        Go(s, ref now, 2000, new(true, 0, InFront.Us));
+        Assert.False(s.Settled);
+        Assert.Equal(RunPhase.Playing, s.Phase);
+    }
+
+    [Fact]
     public void A_launcher_makes_way_for_its_game()
     {
         // A small window counts as a launcher however long it is there, and so does a large one that is gone again soon.
