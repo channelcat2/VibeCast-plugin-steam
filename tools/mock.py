@@ -6,6 +6,8 @@ Debug build of VibeCast with VIBECAST_STEAM=<folder>. What Steam would be asked 
   mock.py <folder> --run 1001        the game with this number "runs", until --run 0
   mock.py <folder> --load 1007 0.4   its download is so far. 1 finishes it
   mock.py <folder> --remove 1007     it is not installed any more
+  mock.py <folder> --beta 1001 open-beta   this version of it is chosen, with an update to load. "public" is the normal one
+  mock.py <folder> --betas refuse    how a switch goes: refuse, silent (a yes, but nothing happens), window (only in Steam's window) or ok
 """
 import json
 import random
@@ -22,6 +24,10 @@ GAMES = [  # Title, maker, year, controller (28 full, 18 partly), minutes, days 
     ("Beacon Bay", "Lighthouse Keepers", 2016, 18, 180, 1500, 0, 92), ("Signal Lost", "Far Dish", 2023, 28, 0, None, 0, 95), ("The Quiet Mile", "Low Road", 2020, 28, 77, 200, 0, 87),
     ("Copper & Coal", "Old Shaft", 2015, 0, 960, 700, 0, 84), ("Tidewright", "Saltline", 2025, 28, 0, None, 0, 98), ("Hollow Orchard", "Paper Boat", 2019, 28, 0, None, 0, 90),
 ]
+
+BETAS = {  # Of some games: name, description, days since the last build.
+    1001: [("open-beta", "Open Beta", 3), ("legacy-1.2", "Before the big update", 400)], 1002: [("experimental", "", 20)], 1010: [("beta", "Winter update preview", 1)],
+}
 
 
 def kv(d, names):
@@ -42,13 +48,14 @@ def text(d, deep=0):
     return "".join(f'{pad}"{k}"\n{pad}{{\n{text(v, deep + 1)}{pad}}}\n' if isinstance(v, dict) else f'{pad}"{k}"\t\t"{v}"\n' for k, v in d.items())
 
 
-def manifest(root, i, share=1.0, flags=None, title=None):
+def manifest(root, i, share=1.0, flags=None, title=None, beta=None):
     title, gb = title or GAMES[i - 1001][0], GAMES[i - 1001][6] or 14
     size = gb << 30
     done = share >= 1
     (root / "steamapps" / f"appmanifest_{i}.acf").write_text(text({"AppState": {
         "appid": i, "name": title, "StateFlags": flags or (4 if done else 1026), "installdir": title, "SizeOnDisk": size if done else 0,
-        "BytesToDownload": int(size * .6), "BytesDownloaded": int(size * .6 * share), "BytesToStage": size, "BytesStaged": int(size * share)}}), "utf-8")
+        "BytesToDownload": int(size * .6), "BytesDownloaded": int(size * .6 * share), "BytesToStage": size, "BytesStaged": int(size * share),
+        "UserConfig": {"language": "english", **({"BetaKey": beta} if beta else {})}, "MountedConfig": {"language": "english"}}}), "utf-8")
 
 
 def say(root, line):
@@ -96,7 +103,8 @@ def make(root, art):
         title = film["title"] if film else title
         info = {"appinfo": {"appid": i, "common": {"name": title, "type": "Game", "oslist": "windows", "ReleaseState": "released", "review_percentage": liked,
                 "steam_release_date": int(time.mktime((year, 6, 1, 0, 0, 0, 0, 0, 0))), "associations": {"0": {"type": "developer", "name": maker}},
-                "category": {f"category_{pad or 2}": 1}}, "depots": {str(i + 1): {"manifests": {"public": {"gid": "1", "size": str((gb or 14) << 30)}}}}}}
+                "category": {f"category_{pad or 2}": 1}}, "depots": {str(i + 1): {"manifests": {"public": {"gid": "1", "size": str((gb or 14) << 30)}}}, "branches": {"public": {"buildid": "9", "timeupdated": str(now)}, **{
+                    name: {"buildid": "8", "timebuildupdated": str(now - 86400 * days_), **({"description": about} if about else {})} for name, about, days_ in BETAS.get(i, [])}}}}}
         blobs.append((i, b"\0" * 20 + kv(info, names) + b"\x08"))
         if minutes or days is not None:
             apps[str(i)] = {"LastPlayed": now - 86400 * days - 4000, "Playtime": minutes}
@@ -134,6 +142,12 @@ def main():
         say(root, f"AppID {i} state changed : " + ("Fully Installed," if share >= 1 else "Update Required,Update Queued,Update Running,Update Started,"))
         if share < 1:
             say(root, "Current download rate: 612.400 Mbps")
+    elif rest[:1] == ["--beta"]:
+        i, beta = int(rest[1]), rest[2]
+        manifest(root, i, flags=6, beta=None if beta == "public" else beta)
+        say(root, f"AppID {i} state changed : Update Required,Fully Installed,")
+    elif rest[:1] == ["--betas"]:
+        (root / "betas.txt").write_text("" if rest[1] == "ok" else rest[1])
     elif rest[:1] == ["--remove"]:
         (root / "steamapps" / f"appmanifest_{rest[1]}.acf").unlink()
     else:

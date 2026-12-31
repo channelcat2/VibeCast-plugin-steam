@@ -37,13 +37,13 @@ internal sealed class SteamSettings
 }
 
 /// <summary>The library of the account in the Steam client.</summary>
-internal sealed class SteamStore : IGameStore, IDisposable
+internal sealed partial class SteamStore : IGameStore, IDisposable
 {
     private static readonly HttpClient Web = new() { Timeout = TimeSpan.FromSeconds(12), MaxResponseContentBufferSize = 8 << 20 };
     private const string Art = "https://shared.steamstatic.com/store_item_assets/steam/apps/";
 
     /// <summary>What doesn't change while somebody plays: the names and pictures.</summary>
-    internal sealed record Known(ShelfGame Game, long Needs, bool Listed, bool Mine);
+    internal sealed record Known(ShelfGame Game, long Needs, bool Listed, bool Mine) { public IReadOnlyList<Beta> Betas { get; init; } = []; }
 
     private readonly IPluginHost _host;
     private readonly SteamClient _steam;
@@ -233,6 +233,7 @@ internal sealed class SteamStore : IGameStore, IDisposable
         var g = k.Game with { Minutes = minutes, Played = when, Achievements = _progress.GetValueOrDefault(id), Size = k.Needs };
         if (state is null) return asked ? g with { State = GameState.Queued, Detail = "asking Steam" } : g;
         g = g with { Size = state.Number("SizeOnDisk") is > 0 and var size ? size : k.Needs, Running = _runs == id };
+        if (Betas.Chosen(state) is { } beta) g = g with { Facts = [.. g.Facts, $"Beta: {beta}"] };
         var flags = state.Number("StateFlags");
         if (!Loading(state)) return g with { State = GameState.Ready };
         // The manifest doesn't say whether it is its turn. The log does.
@@ -308,7 +309,7 @@ internal sealed class SteamStore : IGameStore, IDisposable
             Logo = Some(File_("logo.png"), Asset("library_logo", "image2x"), Asset("library_logo", "image")),
             Pad = has?["category_28"] is not null || c.Text("controller_support") == "full" ? PadUse.Full : has?["category_18"] is not null || c.Text("controller_support") == "partial" ? PadUse.Partly : has is null ? PadUse.Unknown : PadUse.None,
             Facts = facts, Liked = (int)c.Number("review_percentage"),
-        }, Needs(info["depots"]), type == "game" && title != "" && (systems == "" || systems.Contains("windows")) && c.Text("ReleaseState") is not ("unavailable" or "prerelease"), mine);
+        }, Needs(info["depots"]), type == "game" && title != "" && (systems == "" || systems.Contains("windows")) && c.Text("ReleaseState") is not ("unavailable" or "prerelease"), mine) { Betas = Betas.Of(info) };
     }
 
     private static string Tidy(string s) => s.Replace("™", "").Replace("®", "").Replace("©", "").Replace("  ", " ").Trim();
@@ -341,8 +342,8 @@ internal sealed class SteamStore : IGameStore, IDisposable
         if (g.Running) return [new("Return to game", MenuIcons.Play, () => Play(g))];
         if (g.State == GameState.Update)
             return [new(g.Share is null ? "Update and play" : "Play after update", MenuIcons.Play, () => Play(g)), g.Share is null ? new("Update now", MenuIcons.Update, () => _ = Fetch(g)) : downloads,
-                new("Show in Steam", MenuIcons.About, () => Visit(g, $"steam://nav/games/details/{id}")), new("Uninstall", MenuIcons.Trash, () => AskUninstall(g))];
-        return [new("Play", MenuIcons.Play, () => Play(g)), new("Show in Steam", MenuIcons.About, () => Visit(g, $"steam://nav/games/details/{id}")), new("Uninstall", MenuIcons.Trash, () => AskUninstall(g))];
+                .. BetaAction(g), new("Show in Steam", MenuIcons.About, () => Visit(g, $"steam://nav/games/details/{id}")), new("Uninstall", MenuIcons.Trash, () => AskUninstall(g))];
+        return [new("Play", MenuIcons.Play, () => Play(g)), .. BetaAction(g), new("Show in Steam", MenuIcons.About, () => Visit(g, $"steam://nav/games/details/{id}")), new("Uninstall", MenuIcons.Trash, () => AskUninstall(g))];
     }
 
     private void Visit(ShelfGame g, string place) => Shelf!.Visit("Steam", g, () => _steam.Open(place), () => false, () => _ = Look(), SteamClient.Programs);
